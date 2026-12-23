@@ -693,6 +693,22 @@ async function submit() {
   if (!added) status.replaceChildren('Already on your map.');
 }
 
+// What a dock button does, shown above it on hover or keyboard focus.
+const tip = $('tip'), hush = () => tip.classList.remove('on');
+const explain = e => {
+  const b = e.target.closest('button');
+  if (!b || (e.type === 'focusin' && !b.matches(':focus-visible'))) return hush();
+  tip.textContent = b.dataset.tip;
+  const r = b.getBoundingClientRect(), half = tip.offsetWidth / 2;
+  const x = Math.max(half + 14, Math.min(innerWidth - half - 14, r.left + r.width / 2));
+  tip.style.translate = `${Math.round(x - half)}px ${Math.round(dock.getBoundingClientRect().top - tip.offsetHeight - 8)}px`;
+  tip.classList.add('on');
+};
+for (const on of ['pointerover', 'focusin']) $('buttons').addEventListener(on, explain);
+for (const off of ['pointerleave', 'focusout', 'click']) $('buttons').addEventListener(off, hush);
+addEventListener('keydown', hush, true);
+addEventListener('resize', hush);
+
 $('find-open').onclick = openFind;
 $('add-open').onclick = () => openAdd();
 $('ask-open').onclick = openAsk;

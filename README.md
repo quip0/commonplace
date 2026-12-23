@@ -42,7 +42,7 @@ move it.
 
 ## StoryGraph
 
-Click **To read**, then **Sign in to StoryGraph**. You sign in on StoryGraph's own page.
+Click the bookmark at the bottom, then **Sign in to StoryGraph**. You sign in on StoryGraph's own page.
 Commonplace never reads your password; it keeps the sign-in encrypted with a key in
 your Mac's Keychain. After that it syncs when you open or return to the app, at most
 every 12 hours, or when you click **Sync now**.

@@ -74,7 +74,9 @@ input, textarea { caret-color: var(--c, var(--ink)); }
 #dock > * { flex: none; }
 #dock.open { width: 420px; }
 #buttons { display: flex; padding: 4px; }
-#buttons button { height: 34px; padding: 0 16px; border-radius: 17px; }
+#buttons { gap: 2px; }
+#buttons button { width: 46px; height: 34px; border-radius: 17px; display: grid; place-items: center; }
+#buttons svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 #buttons button:hover, 
 .ask button:hover { background: rgb(255 255 255 / .12); }
 #find, #lines, #curious, #question {
@@ -95,6 +97,13 @@ input, textarea { caret-color: var(--c, var(--ink)); }
 #results span { flex: none; margin-left: auto; color: var(--soft); font-size: 12px; }
 #results b { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .book { font-family: var(--serif); }
+
+/* Says what a dock button does. Outside the dock, which clips its contents. */
+#tip {
+  position: fixed; left: 0; top: 0; padding: 4px 12px; border-radius: 14px; font-size: 12px; white-space: nowrap;
+  pointer-events: none; opacity: 0; transition: opacity .2s;
+}
+#tip.on { opacity: 1; transition-duration: .1s; }
 
 /* ---------- timeline ---------- */
 
