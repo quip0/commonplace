@@ -119,8 +119,8 @@ export class BookMap {
     for (const b of this.branches.values()) pairs(b.homes, .8 / Math.sqrt(b.homes.length));
     const ghosts = this.ghosts;
     this.ghosts = new Map(lib.next.map(ref => [ref.id, Object.assign(ghosts.get(ref.id) || { id: ref.id, alpha: 0, label: 0 }, {
-      r: ref.sg && !ref.pick ? 5 : 7, quiet: !!ref.sg && !ref.pick,       // quiet ones stay out of sight until something calls for them
-     
+      half: ref.reading === 'now',                       // being read: half filled, and always in sight
+      r: ref.sg && !ref.pick && ref.reading !== 'now' ? 5 : 7, quiet: !!ref.sg && !ref.pick && ref.reading !== 'now',       // quiet ones stay out of sight until something calls for them
       ref, ghost: true, rgb: this.colorOf(ref.topics[0].branch), text: short(ref.title), books: ref.from.map(f => this.byId.get(f.book)).filter(Boolean),
     })]));
 
@@ -488,7 +488,7 @@ export class BookMap {
       const want = this.gone(g) ? 0 : g === hover || g === s ? 1 : this.matches ? (this.matches.has(g.id) ? 1 : .08) : of ? .85 : s ? (g.quiet ? 0 : .1)
         : !shown ? 0 : hover ? .25 : (g.ref.saved ? .95 : .75) * (1 - .45 * g.depth);
       g.near = near;
-      color(g, g === hover || g === s || of || this.matches?.has(g.id) || (this.pile && g.quiet && !hover && !this.gone(g)));
+      color(g, g === hover || g === s || of || this.matches?.has(g.id) || (this.pile && (g.quiet || g.half) && !hover && !this.gone(g)));
       g.alpha += (want - g.alpha) * ease * .6;
       spring(g, g === this.pressed ? .1 : g === hover ? 1 : 0, dt);
       g.sr = g.r * g.s * Math.sqrt(cam.zoom) * (1 + .3 * Math.max(g.halo, g === s ? .85 : 0));
@@ -613,7 +613,7 @@ export class BookMap {
     ctx.beginPath(); ctx.arc(n.sx, n.sy, n.sr, 0, TAU);
     ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
-    if (n.ghost) { ctx.strokeStyle = paint(n, n.alpha); ctx.lineWidth = 1.5; ctx.stroke(); }
+    if (n.ghost) { ctx.strokeStyle = paint(n, n.alpha); ctx.lineWidth = 1.5; ctx.stroke(); if (n.half) { ctx.fillStyle = paint(n, n.alpha); ctx.beginPath(); ctx.arc(n.sx, n.sy, n.sr, 0, Math.PI); ctx.fill(); } }
     else { ctx.fillStyle = paint(n, n.alpha); ctx.fill(); }
     if (n.pulse > 0 && !(n.wait > 0)) {                  // a splash: a soft bloom and a ring running out of it
       const p = 1 - (1 - n.pulse) ** 2, far = n.sr + 3 + 26 * (1 - n.pulse ** 2);

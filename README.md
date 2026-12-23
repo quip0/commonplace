@@ -13,6 +13,8 @@ already learned, and where curiosity could take you next.
   *Economics › Behavioral economics*. You can move, rename and merge them by hand.
 - **StoryGraph sync.** Your to-read list, finished books, dates, ratings and reviews
   come in by themselves. It is one-way: nothing in your StoryGraph account is changed.
+- **Reading now.** Books you've started on StoryGraph show as half-filled dots, and are listed
+  above your to-read pile. Paused ones and rereads are listed too.
 - **Read next.** Suggestions from a book, a subject or something you're curious about,
   including books from your to-read list.
 - **Ask.** Questions about your own reading, answered with the books lit up on the map.

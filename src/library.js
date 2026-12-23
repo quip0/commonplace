@@ -5,12 +5,14 @@
 //
 //   books: [{ id, raw, status: 'pending' | 'mapped' | 'unknown', title, author, year, gist, added }]
 //   A book may carry reads: [{ date, rating, as }], when it was finished and how it rated.
+//   One being read again carries reading, as below.
 //   topics: [{ id, branch, name }]                shared by any number of books
 //   links: [{ book, topic, main, how }]           main marks the book's home; how is its angle
 //   next:  [{ id, title, author, year, gist, why, topics: [{ branch, name }], from: [{ book, kind, why }], saved }]
 //          books to read next; each from reads "this <kind> that book"
 //   passed: ['title|author']                      suggestions turned down, never offered again
-//          One from the reader's StoryGraph to-read pile carries sg, its id there.
+//          One from the reader's StoryGraph to-read pile carries sg, its id there,
+//          and reading: 'now' or 'paused' once it is started.
 //   waiting: [{ sg, title, author, unknown }]     to-read books not sorted yet, or that Claude didn't know
 //   story: { at, seen: { sg: { book, times, reads, review } }, short }   what StoryGraph last said of each finished
 //          book. book is ours, kept even after it is removed here, so that it isn't brought back.
@@ -225,7 +227,7 @@ const sameRead = (a, b) => (a.date || null) === (b.date || null) && (a.rating ||
 // shelf.sure is set, the lists may have gaps, and nothing is removed. Books from
 // an export file have no sg; they are matched by title and author. Finished
 // books are never removed. Edits made here stay until StoryGraph changes.
-// Returns { added, finished, changed, removed, held }.
+// Returns { added, started, finished, changed, removed, held }.
 function sync(lib, shelf, now = Date.now()) {
   lib.waiting ||= []; lib.next ||= []; lib.story ||= { at: 0, seen: {} }; lib.story.seen ||= {};
   const { seen } = lib.story, sure = shelf.sure !== false;
@@ -233,7 +235,7 @@ function sync(lib, shelf, now = Date.now()) {
   const fileId = b => 'file:' + bookKey(b);
   const ids = new Map([...lib.next.filter(n => n.sg), ...lib.waiting].map(b => [bookKey(b), b.sg]));
   for (const [sg, x] of Object.entries(seen)) if (x.key) ids.set(x.key, sg);
-  const done = { added: 0, finished: 0, changed: 0, removed: 0, held: 0 };
+  const done = { added: 0, started: 0, finished: 0, changed: 0, removed: 0, held: 0 };
   const clean = list => {
     const taken = new Set();
     return list.map(b => ({ ...b, title: text(b?.title, 200), author: text(b?.author, 120) })).filter(b => b.title)
@@ -322,14 +324,22 @@ function sync(lib, shelf, now = Date.now()) {
       done.removed = gone.length;
     }
     const known = byKey(), here = new Set([...lib.next, ...lib.waiting].map(b => b.sg).filter(Boolean));
+    const mark = (x, reading) => {
+      if (reading === 'now' && x.reading !== 'now') done.started++;
+      if (reading) x.reading = reading; else delete x.reading;
+    };
+    const again = new Map();                                                   // read before, and picked up once more
     for (const b of pile) {
-      if (here.has(b.sg)) { for (const x of [...lib.next, ...lib.waiting]) if (x.sg === b.sg) { if (b.reading) x.reading = b.reading; else delete x.reading; } continue; }
-      if (known.has(bookKey(b)) || seen[b.sg]) continue;                         // read before
+      if (here.has(b.sg)) { for (const x of [...lib.next, ...lib.waiting]) if (x.sg === b.sg) mark(x, b.reading); continue; }
+      const old = seen[b.sg] ? lib.books.find(x => x.id === seen[b.sg].book) : known.get(bookKey(b));
+      if (old && b.reading) again.set(old, b.reading);
+      if (old || seen[b.sg]) continue;
       const twin = lib.next.find(n => !n.sg && bookKey(n) === bookKey(b));
-      if (twin) { twin.sg = b.sg; continue; }
+      if (twin) { twin.sg = b.sg; mark(twin, b.reading); continue; }
       lib.waiting.push({ sg: b.sg, title: b.title, author: b.author, ...(b.reading && { reading: b.reading }) });
-      done.added++;
+      if (b.reading === 'now') done.started++; else done.added++;
     }
+    for (const b of lib.books) if (again.has(b)) mark(b, again.get(b)); else if (sure && !done.held) delete b.reading;
   }
   prune(lib);
   lib.story.at = now;

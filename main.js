@@ -218,7 +218,7 @@ function takeIn(shelf) {
   save();
   backUpAway();
   const n = (k, one) => (k ? [`${k} ${one}`] : []);
-  note = [...n(d.finished, 'finished'), ...n(d.added, 'to read'), ...n(d.changed, 'updated'), ...n(d.removed, 'no longer to read')].join(', ') || 'nothing new';
+  note = [...n(d.finished, 'finished'), ...n(d.started, 'started'), ...n(d.added, 'to read'), ...n(d.changed, 'updated'), ...n(d.removed, 'no longer to read')].join(', ') || 'nothing new';
   return d;
 }
 

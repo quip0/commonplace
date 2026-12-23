@@ -1,6 +1,6 @@
 // A stand-in for StoryGraph with just enough of its markup, for trying out what
 // happens when things go wrong. Usage: node scripts/fake-storygraph.js PORT MODE
-// MODE: ok, signedout, busy, flaky, layout, short, slow, noread, empty, or a
+// MODE: ok, reading (two books started, one of them read before, and one paused), signedout, busy, flaky, layout, short, slow, noread, empty, or a
 // redesign: newlook (no familiar classes, new addresses), nocounts (familiar, but
 // no totals), blind (neither), extras (a new look that also suggests other books)
 const http = require('http');
@@ -23,7 +23,7 @@ http.createServer((q, s) => {
   const n = mode === 'empty' ? 0 : PILE;
   if (at === 'profile' && (mode === 'nocounts' || mode === 'blind')) return send(`${who} <a href="/journal">Journal</a>`);
   if (at === 'profile' && (mode === 'newlook' || mode === 'extras')) return send(`${who} <a href="/shelf-done/reader">${READ} Books</a> <a href="/shelf-words/reader">Reviews</a> Currently Reading (0) <a href="/shelf-tbr/reader">To-Read Pile (${n})</a>`);
-  if (at === 'profile') return send(`${who} 0 Streak ${READ} Books 4 This Year Currently Reading (0) To-Read Pile (${n})`);
+  if (at === 'profile') return send(`${who} 0 Streak ${READ} Books 4 This Year Currently Reading (${mode === 'reading' ? 3 : 0}) To-Read Pile (${n})`);
   if (mode === 'nocounts' && at === 'currently-reading') return send(who, 404);
   if (['newlook', 'extras', 'blind'].includes(mode)) {
     const card = (k, more = () => '') => i => `<li class="zx9"><section><a href="/books/${id(k, i)}"><img alt="${k} title ${i} by Writer ${k}${i}"></a><div><a href="/books/${id(k, i)}">${k} title ${i}</a> by <a href="/authors/x">Writer ${k}${i}</a></div>${more(i)}</section></li>`;
@@ -34,6 +34,7 @@ http.createServer((q, s) => {
     return send(who, 404);
   }
   if (mode === 'layout') return send(`${who}<main>Something new</main>`);
+  if (at === 'currently-reading') return send(who + pane('now')(0) + pane('read')(3) + `<div class="paused-books-panes">${pane('now')(1)}</div>`);
   if (at === 'to-read') return send(who + list(mode === 'short' ? 14 : n, page, pane('pile'), '/to-read'));
   if (at === 'books-read') return send(who + list(READ, page, pane('read', i => `<span>4.5</span><a href="/reviews/r${i}">See review</a><a href="/edit-read-instance-from-book?read_instance_id=${i}">Finished Mar ${i + 1}, 2025 Click</a>`), '/books-read'));
   if (at === 'user_reviews') return send(who + list(READ, page, i => `<div><a href="/books/${id('read', i)}">b</a><div><div class="review-explanation"><div>Line one ${i}<br><br>Line two</div></div></div></div>`, '/user_reviews'));

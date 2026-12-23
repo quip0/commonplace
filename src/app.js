@@ -30,6 +30,9 @@ let whole = false;         // every to-read book here is listed, not only the fi
 let stale = false;         // an update arrived while something was being typed
 
 const lib = () => state.lib;
+// Books StoryGraph says are started: 'now' or 'paused'. Some aren't on the map yet, some are being read again.
+const started = how => { const l = lib(); return [...l.next, ...l.books, ...(l.waiting || [])].filter(b => b.reading === how); };
+const stage = b => (b.reading === 'now' ? 'Reading now' : b.reading ? 'Paused' : 'To read');
 const loadPlaces = () => { try { return JSON.parse(localStorage.getItem('places')) || {}; } catch { return {}; } };
 
 // ---------- colour ----------
@@ -180,7 +183,7 @@ function renderPanel(force) {
       : book.status === 'unknown' ? 'Claude didn’t recognise this one. Remove it and add it again with the author’s name, or choose its subjects yourself.' : book.gist;
     panel.replaceChildren(
       h('h1', { textContent: book.title }),
-      h('p', { className: 'by', textContent: [book.author, year(book.year)].filter(Boolean).join(', ') }),
+      h('p', { className: 'by', textContent: [book.author, year(book.year), book.reading === 'now' ? 'reading again' : book.reading ? 'paused' : ''].filter(Boolean).join(', ') }),
       h('p', { className: 'gist', textContent: note }),
       readings(book),
       book.review ? review(book.review) : '',
@@ -273,7 +276,7 @@ function answerPanel({ question, answer, books }) {
   const all = [...l.books, ...l.next], here = books.filter(b => all.some(x => x.id === b.book));
   return [h('h1', { className: 'question', textContent: question }),
     h('p', { className: 'answer', textContent: answer }),
-    here.length ? h('section', {}, ...here.map(b => item(b.book, all.find(x => x.id === b.book).title, true, b.why, l.next.some(n => n.id === b.book) ? 'To read' : ''))) : '',
+    here.length ? h('section', {}, ...here.map(b => item(b.book, all.find(x => x.id === b.book).title, true, b.why, l.next.some(n => n.id === b.book) ? stage(all.find(x => x.id === b.book)) : ''))) : '',
     h('section', {}, form)];
 }
 
@@ -283,8 +286,9 @@ const editButton = () => h('button', { textContent: 'Edit', onclick: () => setEd
 
 // Suggestions that grow from what is open, and the way to ask for more.
 function onward(here) {
-  const all = lib().next.filter(here), found = all.filter(n => !n.sg || n.pick), pile = all.filter(n => n.sg && !n.pick), few = whole ? pile : pile.slice(0, 5);
+  const near = lib().next.filter(here), now = near.filter(n => n.reading === 'now'), all = near.filter(n => n.reading !== 'now'), found = all.filter(n => !n.sg || n.pick), pile = all.filter(n => n.sg && !n.pick), few = whole ? pile : pile.slice(0, 5);
   return h('section', { className: 'onward' },
+    ...now.map((n, i) => item(n.id, n.title, true, n.author, i ? '' : 'Reading now')),
     ...found.map((n, i) => item(n.id, n.title, true, n.author, i ? '' : 'Read next')),
     state.seeking ? h('p', { className: 'small', textContent: 'Looking for what’s next…' })
       : h('button', { className: 'small', textContent: found.length ? 'Look again from here' : 'Where next from here?', onclick: () => commonplace.next({ from: selected }) }),
@@ -333,14 +337,18 @@ const ago = t => {
 
 // The whole to-read pile by main branch, and the connection it comes through.
 function pilePanel() {
-  const l = lib(), { story } = state, pile = l.next.filter(n => n.sg), waiting = l.waiting || [], lost = waiting.filter(w => w.unknown);
+  const l = lib(), { story } = state, pile = l.next.filter(n => n.sg && !n.reading), waiting = (l.waiting || []).filter(w => !w.reading), lost = waiting.filter(w => w.unknown);
+  const now = started('now'), paused = started('paused');
   const act = (label, fn, off) => h('button', { textContent: label, onclick: fn, disabled: !!off });
   const title = h('h1', { className: 'topic', textContent: 'To read' });
-  if (!story.on && !pile.length && !waiting.length) return [title,
+  if (!story.on && !pile.length && !waiting.length && !now.length && !paused.length) return [title,
     h('p', { className: 'gist', textContent: 'Connect StoryGraph and your to-read list appears here, placed on your map by subject. Books you finish there come across too, with their dates, ratings and reviews.' }),
     h('p', { className: 'why', textContent: 'You sign in on StoryGraph’s own page. Commonplace never sees your password, and only reads your lists.' }),
     story.snag ? h('p', { className: 'why snag', textContent: story.snag.text }) : '',
     h('div', { className: 'acts' }, act('Sign in to StoryGraph', () => commonplace.connect()), act('Use an export file', () => commonplace.file()))];
+  // One Claude hasn't placed has no dot to open, so it opens in StoryGraph.
+  const under = (name, books) => (books.length ? h('section', {}, ...books.map((b, i) => (b.id ? item(b.id, b.title, true, b.author, i ? '' : name)
+    : h('button', { className: 'item', title: 'Open in StoryGraph', onclick: () => commonplace.visit(b.sg) }, i ? '' : h('span', { className: 'rel', textContent: name }), h('strong', { className: 'book', textContent: b.title }), h('span', { textContent: b.author }))))) : '');
   const count = new Map();
   for (const n of pile) count.set(n.topics[0].branch, (count.get(n.topics[0].branch) || 0) + 1);
   const state_ = story.syncing ? 'Checking StoryGraph…' : !story.on ? 'Not connected to StoryGraph' : story.at ? `Synced ${ago(story.at)}${story.note ? `: ${story.note}` : ''}` : 'Not synced yet';
@@ -350,6 +358,7 @@ function pilePanel() {
     story.snag ? h('p', { className: 'why snag', textContent: story.snag.text }) : '',
     h('div', { className: 'acts' }, !story.on || story.snag?.kind === 'signedout' ? act('Sign in to StoryGraph', () => commonplace.connect())
       : story.syncing ? act('Stop', () => commonplace.stop()) : act('Sync now', () => commonplace.sync()), !story.on || story.snag ? act('Use an export file', () => commonplace.file()) : ''),
+    under('Reading now', now), under('Paused', paused),
     count.size ? h('section', {}, ...[...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([b, n]) => {
       const read = map.branches.get('branch:' + b)?.homes.length || 0, detail = `${n} to read, ${read || 'none'} read`;
       if (!read) return tint(h('div', { className: 'item plain' }, h('strong', {}, h('i', { className: 'dot' }), b), h('span', { textContent: detail })), 'new:' + b);
@@ -528,7 +537,12 @@ function renderStatus() {
   else if (unsorted) status.replaceChildren(`${plural(unsorted, 'to-read book')} to sort. `, action('Continue', () => commonplace.read()));
   else if (waiting) status.replaceChildren(`${plural(waiting, 'book')} waiting. `, action('Continue', () => commonplace.read()));
   else if (!books.length) status.replaceChildren('');
-  else status.replaceChildren(plural(books.length, 'book') + (next.length ? `, ${next.length} to read next ` : ''), fresh ? action('Clear', () => edit('clear')) : '');
+  else {
+    // Left out beside an open panel, where the dock moves over and there is no room.
+    const now = started('now'), one = now.length === 1 && now[0].id ? now[0] : null;
+    status.replaceChildren(plural(books.length, 'book') + (next.length ? `, ${next.length} to read next` : ''), fresh ? ' ' : '', fresh ? action('Clear', () => edit('clear')) : '',
+      ...(now.length && !selected ? ['. Reading ', action(one ? one.title : plural(now.length, 'book'), () => open(one ? one.id : 'pile'))] : []));
+  }
 }
 
 // ---------- dock ----------
@@ -662,7 +676,7 @@ function search() {
   const score = (...fields) => Math.max(...fields.map((f, i) => { const at = plain(f).indexOf(q); return at < 0 ? 0 : (at === 0 ? 4 : /\W/.test(plain(f)[at - 1]) ? 3 : 1) - i * .5; }));
   const all = q ? [
     ...l.books.map(b => ({ id: b.id, name: b.title, note: b.author, book: true, s: score(b.title, b.author) })),
-    ...l.next.map(n => ({ id: n.id, name: n.title, note: n.sg ? 'To read' : 'To read next', book: true, s: score(n.title, n.author) })),
+    ...l.next.map(n => ({ id: n.id, name: n.title, note: n.sg ? stage(n) : 'To read next', book: true, s: score(n.title, n.author) })),
     ...[...new Set(l.topics.map(t => t.branch))].map(b => ({ id: 'branch:' + b, name: b, note: 'Main branch', s: score(b) })),
     ...l.topics.map(t => ({ id: t.id, name: t.name, note: t.branch, s: score(t.name) })),
   ].filter(x => x.s > 0 && (!joining || (map.byId.has(x.id) && x.id !== joining))).sort((a, b) => b.s - a.s) : [];

@@ -175,6 +175,32 @@ test('sync: a to-read book waits, is sorted, then leaves when it leaves the pile
   assert.equal(lib.next.length, 0);
 });
 
+test('sync: a started book is marked, and unmarked when it is put back or finished', () => {
+  const lib = oneBook(), on = (reading, read = []) => ({ toRead: [{ sg: 's1', title: 'Emma', author: 'A Writer', reading }], read });
+  assert.equal(L.sync(lib, on()).started, 0);
+  assert.equal(L.sync(lib, on('now')).started, 1); assert.equal(L.sync(lib, on('now')).started, 0);
+  L.applyPile(lib, ['s1'], { books: [pileReply('s1', 'P/X')] }); assert.equal(lib.next[0].reading, 'now');
+  L.sync(lib, on('paused')); assert.equal(lib.next[0].reading, 'paused');
+  L.sync(lib, on()); assert.equal(lib.next[0].reading, undefined);
+  L.sync(lib, on('now')); L.sync(lib, shelf([], [{ sg: 's1', title: 'Emma', author: 'A Writer', reads: [], review: '' }]));
+  assert.deepEqual([lib.books[1].title, lib.books[1].reading, lib.next.length], ['Emma', undefined, 0]);
+});
+
+test('sync: a reread marks the book already here, until a whole list says otherwise', () => {
+  const lib = oneBook(), on = { toRead: [{ sg: 'd', title: 'Dune', author: 'Frank Herbert', reading: 'now' }], read: null };
+  assert.equal(L.sync(lib, on).started, 1);
+  assert.deepEqual([lib.books[0].reading, lib.waiting.length], ['now', 0]);
+  L.sync(lib, { ...shelf([]), sure: false }); assert.equal(lib.books[0].reading, 'now');
+  L.sync(lib, { toRead: null, read: null }); assert.equal(lib.books[0].reading, 'now');
+  L.sync(lib, shelf([])); assert.equal(lib.books[0].reading, undefined);
+});
+
+test('sync: a saved suggestion that is started keeps its place and is marked', () => {
+  const { lib, a } = three(); L.setNext(lib, { books: [idea('New', 'N', [a])] });
+  L.sync(lib, { toRead: [{ sg: 'n1', title: 'New', author: 'N', reading: 'now' }], read: null });
+  assert.deepEqual([lib.next.length, lib.next[0].sg, lib.next[0].reading, lib.waiting.length], [1, 'n1', 'now', 0]);
+});
+
 test('sync: finishing a to-read book keeps its subjects and brings date, rating and review', () => {
   const lib = oneBook();
   L.sync(lib, shelf([['s1', 'Emma']])); L.applyPile(lib, ['s1'], { books: [pileReply('s1', 'P/X')] });
