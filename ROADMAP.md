@@ -18,3 +18,4 @@ one-colour dots, minimal glass, 3D.
 - [x] StoryGraph sync, one way: to-read list, finished books, dates, ratings, reviews; "To read" view (Dec 2026)
 - [x] Keeps working if StoryGraph changes: finds books without the usual layout, reads export files, daily copy to iCloud Drive (Dec 2026)
 - [x] Reading now: half-filled dots for books you've started, from StoryGraph (Dec 2026)
+- [x] Sync progress bar, and a web search for to-read books Claude doesn't know (Dec 2026)

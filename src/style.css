@@ -134,6 +134,15 @@ input, textarea { caret-color: var(--c, var(--ink)); }
 #status button { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 #status button:hover { text-decoration-color: currentColor; }
 
+/* ---------- sync progress ---------- */
+
+.sync { appearance: none; display: block; width: 100%; height: 3px; margin-top: 10px; border: 0; border-radius: 2px; overflow: hidden; background: rgb(255 255 255 / .16); }
+#status .sync { width: 170px; margin-top: 7px; }
+.sync::-webkit-progress-bar { background: none; }
+.sync::-webkit-progress-value { background: var(--ink); border-radius: 2px; transition: width .5s var(--out); }
+.sync:indeterminate { background: linear-gradient(90deg, transparent, var(--soft), transparent) 0 0 / 40% 100% no-repeat rgb(255 255 255 / .16); animation: sweep 1.4s ease-in-out infinite alternate; }
+@keyframes sweep { to { background-position: 100% 0; } }
+
 /* ---------- colour ---------- */
 
 /* --c is the colour of a main branch, set by app.js. Grey until pointed at in
@@ -305,4 +314,4 @@ button:hover { transition-duration: .08s, .08s, .3s; }
 #key.turning #key-list > :nth-child(12) { animation-delay: 264ms; }
 #key[data-moving] { overflow: hidden; }
 
-@media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, .sync::-webkit-progress-value { transition: none !important; animation: none !important; } }

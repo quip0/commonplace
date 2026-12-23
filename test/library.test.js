@@ -201,6 +201,14 @@ test('sync: a saved suggestion that is started keeps its place and is marked', (
   assert.deepEqual([lib.next.length, lib.next[0].sg, lib.next[0].reading, lib.waiting.length], [1, 'n1', 'now', 0]);
 });
 
+test('pile: an unknown book is looked up once, and placed if it is found', () => {
+  const lib = oneBook(); L.sync(lib, { toRead: [{ sg: 's1', title: 'Fresh', author: 'A', reading: 'now' }, { sg: 's2', title: 'Lost', author: 'B' }], read: null });
+  L.applyPile(lib, ['s1', 's2'], { books: [{ id: 's1', known: false }, { id: 's2', known: false }] });
+  assert.deepEqual([L.unsorted(lib).length, L.unfound(lib).length], [0, 2]);
+  L.applyPile(lib, ['s1', 's2'], { books: [pileReply('s1', 'P/X'), { id: 's2', known: false }] }, true);
+  assert.deepEqual([lib.next.map(n => [n.title, n.reading]), L.unfound(lib).length, lib.waiting.length], [[['Fresh', 'now']], 0, 1]);
+});
+
 test('sync: finishing a to-read book keeps its subjects and brings date, rating and review', () => {
   const lib = oneBook();
   L.sync(lib, shelf([['s1', 'Emma']])); L.applyPile(lib, ['s1'], { books: [pileReply('s1', 'P/X')] });

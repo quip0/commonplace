@@ -76,7 +76,7 @@ function render() {
   renderPanel();
   renderStatus();
   renderKey();
-  map.think(state.asking || state.seeking || state.reading.length > 0 || state.story.sorting > 0);
+  map.think(state.asking || state.seeking || state.reading.length > 0 || state.story.sorting > 0 || state.story.looking > 0);
   if (timing) { if (new Set(finishes()).size < 2) closeDock(); else { span(); moveTo(at); } }     // a date may have changed
 }
 
@@ -335,6 +335,14 @@ const ago = t => {
   return days === 0 ? `today at ${time}` : days === 1 ? `yesterday at ${time}` : d.toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
 };
 
+// How far the sync has got. It only sweeps until StoryGraph has said how much there is.
+function syncBar() {
+  const bar = h('progress', { className: 'sync' });
+  bar.setAttribute('aria-label', 'Sync progress');
+  if (state.story.progress !== null) bar.value = state.story.progress;
+  return bar;
+}
+
 // The whole to-read pile by main branch, and the connection it comes through.
 function pilePanel() {
   const l = lib(), { story } = state, pile = l.next.filter(n => n.sg && !n.reading), waiting = (l.waiting || []).filter(w => !w.reading), lost = waiting.filter(w => w.unknown);
@@ -355,6 +363,7 @@ function pilePanel() {
   return [title,
     h('p', { className: 'by', textContent: plural(pile.length + waiting.length, 'book') }),
     h('p', { className: 'why', textContent: state_ }),
+    story.syncing ? syncBar() : '',
     story.snag ? h('p', { className: 'why snag', textContent: story.snag.text }) : '',
     h('div', { className: 'acts' }, !story.on || story.snag?.kind === 'signedout' ? act('Sign in to StoryGraph', () => commonplace.connect())
       : story.syncing ? act('Stop', () => commonplace.stop()) : act('Sync now', () => commonplace.sync()), !story.on || story.snag ? act('Use an export file', () => commonplace.file()) : ''),
@@ -367,7 +376,7 @@ function pilePanel() {
       return row;
     })) : '',
     waiting.length > lost.length ? h('p', { className: 'why', textContent: `${plural(waiting.length - lost.length, 'book')} still to be sorted.` }) : '',
-    lost.length ? h('section', {}, h('p', { className: 'why', textContent: 'Not on the map, because Claude didn’t know them:' }),
+    lost.length ? h('section', {}, h('p', { className: 'why', textContent: 'Not on the map, because Claude couldn’t find out enough about them:' }),
       ...lost.map(w => h('button', { className: 'item', title: 'Open in StoryGraph', onclick: () => commonplace.visit(w.sg) }, h('strong', { className: 'book', textContent: w.title }), h('span', { textContent: w.author })))) : '',
     story.on ? h('footer', {}, h('button', { textContent: 'Update from an export file', onclick: () => commonplace.file() })) : '',
     story.on ? h('footer', {}, h('button', { textContent: 'Disconnect StoryGraph', onclick: () => commonplace.disconnect() })) : ''];
@@ -531,7 +540,8 @@ function renderStatus() {
   else if (state.seeking) status.replaceChildren('Looking for what’s next… ', action('Stop', () => commonplace.stop()));
   else if (state.reading.length) status.replaceChildren(`Reading ${plural(waiting, 'book')}… `, action('Stop', () => commonplace.stop()));
   else if (story.sorting) status.replaceChildren(`Sorting ${plural(story.sorting, 'to-read book')}… `, action('Stop', () => commonplace.stop()));
-  else if (story.syncing) status.replaceChildren('Checking StoryGraph… ', action('Stop', () => commonplace.stop()));
+  else if (story.looking) status.replaceChildren(`Looking up ${plural(story.looking, 'book')} on the web… `, action('Stop', () => commonplace.stop()));
+  else if (story.syncing) status.replaceChildren('Checking StoryGraph… ', action('Stop', () => commonplace.stop()), selected === 'pile' ? '' : syncBar());
   else if (state.problem) status.replaceChildren(state.problem + ' ', waiting || unsorted ? action('Try again', () => commonplace.read()) : '');
   else if (story.snag) status.replaceChildren(story.snag.text + ' ', story.snag.kind === 'signedout' ? action('Sign in', () => commonplace.connect()) : ['layout', 'unsure', 'file'].includes(story.snag.kind) ? action('Choose a file', () => commonplace.file()) : action('Try again', () => (story.on ? commonplace.sync() : commonplace.connect())));
   else if (unsorted) status.replaceChildren(`${plural(unsorted, 'to-read book')} to sort. `, action('Continue', () => commonplace.read()));
@@ -779,6 +789,11 @@ addEventListener('unhandledrejection', e => {
 addEventListener('resize', () => { renderPanel(); renderKey(); });
 
 const { commonplace } = window;
+// Moves the bars alone, so the panel isn't rebuilt under the pointer.
+commonplace.onProgress(k => {
+  state.story.progress = k;
+  for (const bar of document.querySelectorAll('progress.sync')) bar.value = k;
+});
 commonplace.onUpdate(next => {
   state = next;
   render();

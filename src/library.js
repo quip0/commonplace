@@ -13,7 +13,8 @@
 //   passed: ['title|author']                      suggestions turned down, never offered again
 //          One from the reader's StoryGraph to-read pile carries sg, its id there,
 //          and reading: 'now' or 'paused' once it is started.
-//   waiting: [{ sg, title, author, unknown }]     to-read books not sorted yet, or that Claude didn't know
+//   waiting: [{ sg, title, author, unknown, looked }]   to-read books not sorted yet, or that Claude didn't know;
+//          looked once it has also searched the web for them
 //   story: { at, seen: { sg: { book, times, reads, review } }, short }   what StoryGraph last said of each finished
 //          book. book is ours, kept even after it is removed here, so that it isn't brought back.
 //   ties:  [{ a, b, kind, why }]                  one book directly to another, read "a <kind> b"
@@ -347,14 +348,17 @@ function sync(lib, shelf, now = Date.now()) {
 }
 
 const unsorted = lib => (lib.waiting || []).filter(w => !w.unknown);
+const unfound = lib => (lib.waiting || []).filter(w => w.unknown && !w.looked);
 
 // Places to-read books that Claude has sorted. Those it doesn't know stay in
 // waiting, marked, and are not asked about again; nor are any it skips twice.
-function applyPile(lib, batch, out) {
+// looked says that this time it searched the web.
+function applyPile(lib, batch, out, looked = false) {
   const replies = new Map((Array.isArray(out?.books) ? out.books : []).map(b => [b?.id, b]));
   const mapped = new Set(lib.books.filter(b => b.status === 'mapped').map(b => b.id));
   for (const sg of batch) {
     const w = (lib.waiting || []).find(x => x.sg === sg);
+    if (w && looked) w.looked = true;
     if (!w) continue;                                               // left the pile while Claude was reading
     const r = replies.get(sg), topics = r?.known === true ? nextTopics(lib, r.topics) : [];
     if (!topics.length) { if (r?.known === false || w.skipped) w.unknown = true; else w.skipped = true; continue; }
@@ -437,4 +441,4 @@ function apply(lib, batch, out) {
   return lib;
 }
 
-module.exports = { empty, addLines, pending, removeBook, setReads, setTopics, renameTopic, renameBranch, setNext, saveNext, passNext, clearNext, takeNext, sync, unsorted, applyPile, readAnswer, apply, TIE_KINDS };
+module.exports = { empty, addLines, pending, removeBook, setReads, setTopics, renameTopic, renameBranch, setNext, saveNext, passNext, clearNext, takeNext, sync, unsorted, unfound, applyPile, readAnswer, apply, TIE_KINDS };

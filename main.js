@@ -26,6 +26,7 @@ const BLUR = 6;          // softens the desktop behind the glass; 0 is clear, 20
 const RADIUS = 26;       // window corners; keep in step with --radius in style.css
 const PILE = 14;         // to-read books per request, and how many requests at once
 const LANES = 3;
+const LOOKUPS = 4;       // books per request when each has to be searched for
 const EVERY = 12 * 3600e3;                 // how old the last sync may get before the next one starts by itself
 const BATCH = 9;         // books per request: enough to compare, short enough to watch
 
@@ -40,7 +41,9 @@ let seeking = null;      // an AbortController while Claude looks for what to re
 let asking = null;       // the same, while it answers a question
 let problem = '';
 let syncing = null;      // an AbortController while StoryGraph is being read
+let progress = null;     // how much of StoryGraph has been read, from 0 to 1; null until that is known
 let sorting = null;      // the same, while Claude places to-read books
+let looking = 0;         // how many books it is searching the web for
 let snag = null;         // { kind, text } when the last sync went wrong
 let note = '';           // what the last sync changed
 let retryAt = 0;
@@ -99,7 +102,7 @@ async function backUpAway() {
 
 const snapshot = () => ({
   lib, reading: job ? job.ids : [], seeking: !!seeking, asking: !!asking, problem: unsaved ? 'Your library couldn’t be saved. Check that the disk has space.' : problem,
-  story: { on: !!lib.story?.on, at: lib.story?.at || 0, syncing: !!syncing, sorting: sorting ? L.unsorted(lib).length : 0, snag, note },
+  story: { on: !!lib.story?.on, at: lib.story?.at || 0, syncing: !!syncing, progress, looking, sorting: sorting ? L.unsorted(lib).length : 0, snag, note },
 });
 function push() { if (win && !win.isDestroyed()) win.webContents.send('update', snapshot()); }
 
@@ -187,10 +190,10 @@ async function reply(question, before) {
 async function sync({ quiet = false } = {}) {
   if (syncing || !lib.story?.on) return;
   const mine = syncing = new AbortController();
-  snag = null; note = '';
+  snag = null; note = ''; progress = null;
   push();
   try {
-    const shelf = await readShelf({ signal: mine.signal });
+    const shelf = await readShelf({ signal: mine.signal, onProgress: k => { progress = k; if (win && !win.isDestroyed()) win.webContents.send('progress', k); } });
     if (!mine.signal.aborted) {
       const d = takeIn(shelf);
       if (!shelf.sure) snag = { kind: 'unsure', text: 'StoryGraph’s pages look different, so books were added but none removed. An export file will bring everything up to date.' };
@@ -247,7 +250,11 @@ async function takeFile(csv) {
 }
 
 // Claude takes the finished books first, then the pile, a few batches side by side.
-async function sortAll() { if (await readPending()) await sortPile(); }
+async function sortAll() {
+  if (!await readPending()) return;
+  await sortPile();
+  await lookUp();
+}
 
 async function sortPile() {
   if (sorting || !L.unsorted(lib).length || !lib.books.some(b => b.status === 'mapped')) return;
@@ -277,6 +284,35 @@ async function sortPile() {
     sorting = null;
     push();
   }
+}
+
+// Books Claude didn't know, most often because they are new, get one search of the
+// web each. If that can't be done now, they are tried again next time.
+async function lookUp() {
+  if (sorting || L.unsorted(lib).length || !L.unfound(lib).length || !lib.books.some(b => b.status === 'mapped')) return;
+  const mine = sorting = new AbortController();
+  const all = L.unfound(lib).sort((a, b) => !!b.reading - !!a.reading).map(w => w.sg), batches = [];      // those being read come first
+  while (all.length) batches.push(all.splice(0, LOOKUPS));
+  const lane = async () => {
+    while (batches.length && !mine.signal.aborted) {
+      const ids = batches.shift(), batch = lib.waiting.filter(w => ids.includes(w.sg));
+      if (!batch.length) continue;
+      const { out } = await placePile(lib, batch, { cwd: emptyFolder(), signal: mine.signal, look: true });
+      if (mine.signal.aborted) return;
+      L.applyPile(lib, ids, out, true);
+      looking = L.unfound(lib).length;
+      save(); push();
+    }
+  };
+  looking = L.unfound(lib).length;
+  push();
+  try {
+    await Promise.all([...Array(LANES)].map(() => lane().catch(err => { if (!mine.signal.aborted) { console.error('look up:', err.message); mine.abort(); } })));
+  } finally {
+    sorting = null; looking = 0;
+    push();
+  }
+  if (!mine.signal.aborted && L.unsorted(lib).length) sortAll();      // a sync brought more in the meantime
 }
 
 async function connect() {
@@ -408,7 +444,7 @@ if (!SHOT && !app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     loadLibrary();
     createWindow();
-    if (L.pending(lib).length || L.unsorted(lib).length) sortAll();      // pick up where a quit left off
+    if (L.pending(lib).length || L.unsorted(lib).length || L.unfound(lib).length) sortAll();      // pick up where a quit left off
     backUpAway();
     syncIfDue();
     setInterval(syncIfDue, 30 * 60e3);

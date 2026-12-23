@@ -68,7 +68,8 @@ copy is made before every sync. If you use iCloud Drive, one copy a day also goe
 put the copy back as `library.json`.
 
 When you sort, ask or look for what to read next, titles, authors, ratings and reviews
-are sent to Claude. Your StoryGraph sign-in never is.
+are sent to Claude. If Claude doesn't know a to-read book, it searches the web for its title
+and author, once. Your StoryGraph sign-in never is.
 
 ## Keys
 

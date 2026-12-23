@@ -111,8 +111,9 @@ const wait = (ms, signal) => new Promise((ok, no) => {
 });
 
 // Resolves to { toRead, read, trouble, sure, guess }. A list that couldn't be read whole is
-// null, and trouble says why. Throws a Trouble when nothing could be read.
-async function readShelf({ signal, onStep = () => {} }) {
+// null, and trouble says why. onProgress is told how much has been read, from 0 to 1, once
+// the profile has said how much there is. Throws a Trouble when nothing could be read.
+async function readShelf({ signal, onProgress = () => {} }) {
   const win = new BrowserWindow({ show: false, webPreferences: { session: await A.open(), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const until = work => new Promise((ok, no) => {
@@ -142,13 +143,20 @@ async function readShelf({ signal, onStep = () => {} }) {
       }
     };
     let guessed = false;
-    const all = async (path, kind, total) => {
+    const want = {}, got = {};                               // books to be read in each list, and read so far
+    const sum = o => Object.values(o).reduce((a, b) => a + b, 0);
+    const tell = (part, n) => {
+      if (!sum(want)) return;                                // no counts to go by
+      got[part] = Math.max(got[part] || 0, Math.min(n, want[part]));       // a list read over again doesn't go back
+      onProgress(sum(got) / sum(want));
+    };
+    const all = async (path, kind, total, part) => {
       const items = [], known = new Set();
       for (let n = 1; ; n++) {
         const r = await page(`${path}${n > 1 ? `?page=${n}` : ''}`, kind, n);
         items.push(...r.items);
         if (r.guess && r.items.length) items.guess = guessed = true;
-        onStep(n);
+        tell(part, items.length);
         if (n === 1 && !r.items.length && total) throw trouble('layout');
         const fresh = r.items.filter(b => !known.has(b.sg)).length;
         r.items.forEach(b => known.add(b.sg));
@@ -157,12 +165,13 @@ async function readShelf({ signal, onStep = () => {} }) {
         if (r.more && !r.items.length || n >= MOST) throw trouble('partial');
         await wait(PACE, signal);
       }
+      tell(part, Infinity);
       return items;
     };
     // Books can move while the pages are being read, so a count that is off gets one more go.
-    const whole = async (path, kind, total, count) => {
+    const whole = async (path, kind, total, count, part) => {
       for (let i = 0; ; i++) {
-        const items = await all(path, kind, total);
+        const items = await all(path, kind, total, part);
         if (items.some(b => !b.sg || !b.title)) throw trouble('layout');
         // A guess may have picked up books that are only being suggested.
         if (items.guess && (total === null || count(items) > total)) throw trouble('layout');
@@ -173,30 +182,31 @@ async function readShelf({ signal, onStep = () => {} }) {
     };
     const distinct = items => new Set(items.map(b => b.sg)).size;
 
-    onStep('list');
     const sums = await page(`/profile/${name}`, 'profile', 1);
+    // How many reviews there are isn't said; at most, one for each finished book.
+    if ([sums.toRead, sums.reading, sums.read].every(n => n !== null)) Object.assign(want, { toRead: sums.toRead, reading: sums.reading, read: sums.read, reviews: sums.read });
     const at = (key, usual) => { const p = sums.paths?.[key]; return p?.endsWith(`/${name}`) ? p : `${usual}/${name}`; };
     const out = { toRead: null, read: null, trouble: null, sure: sums.toRead !== null && sums.reading !== null };
     const attempt = async work => { try { return await work(); } catch (err) { if (!(err instanceof Trouble) || ['stopped', 'signedout', 'offline'].includes(err.kind)) throw err; out.trouble = err; return null; } };
 
     // Two at a time: the pile, and the finished books with their reviews.
     const first = attempt(async () => {
-      const pile = sums.toRead === 0 ? [] : await whole(at('toRead', '/to-read'), 'books', sums.toRead, distinct);
+      const pile = sums.toRead === 0 ? [] : await whole(at('toRead', '/to-read'), 'books', sums.toRead, distinct, 'toRead');
       // A book being read has left the pile, but keeps its place on the map.
-      const reading = () => whole(at('reading', '/currently-reading'), 'books', sums.reading, distinct);
+      const reading = () => whole(at('reading', '/currently-reading'), 'books', sums.reading, distinct, 'reading');
       const now = sums.reading === 0 ? [] : out.sure ? await reading() : await attempt(reading) || [];
       return [...now.map(b => ({ ...b, reading: b.paused ? 'paused' : 'now' })), ...pile].map(({ sg, title, author, reading }) => ({ sg, title, author, reading }));
     });
 
     const second = attempt(async () => {
-      const panes = sums.read === 0 ? [] : await whole(at('read', '/books-read'), 'books', sums.read, items => items.length);
+      const panes = sums.read === 0 ? [] : await whole(at('read', '/books-read'), 'books', sums.read, items => items.length, 'read');
       const books = new Map();
       for (const p of panes) {                               // a book read twice is there twice, each time with only its latest date
         const b = books.get(p.sg) || books.set(p.sg, { sg: p.sg, title: p.title, author: p.author, times: 0, reads: new Map() }).get(p.sg);
         b.times++;
         for (const [id, date] of p.dates.length ? p.dates : [['none', null]]) b.reads.set(id, { id, date, rating: p.rating });
       }
-      const said = panes.length ? await attempt(() => all(at('reviews', '/user_reviews'), 'reviews', 0)) : [];
+      const said = panes.length ? await attempt(() => all(at('reviews', '/user_reviews'), 'reviews', 0, 'reviews')) : [];
       const words = new Map();
       for (const r of said || []) if (r.sg && r.text) words.set(r.sg, words.has(r.sg) && words.get(r.sg) !== r.text ? `${words.get(r.sg)}\n\n${r.text}` : r.text);
       // With no word on the reviews, the ones already here are left as they are.
