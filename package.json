@@ -12,10 +12,10 @@
     "postinstall": "node scripts/ensure-electron.js && node scripts/ensure-signature.js"
   },
   "devDependencies": {
-    "electron": "^33.4.11"
+    "electron": "^45.8.2"
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@45.8.2": true
   },
   "dependencies": {
     "koffi": "^3.5.1"

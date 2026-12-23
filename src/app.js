@@ -340,7 +340,7 @@ function pilePanel() {
     h('p', { className: 'gist', textContent: 'Connect StoryGraph and your to-read list appears here, placed on your map by subject. Books you finish there come across too, with their dates, ratings and reviews.' }),
     h('p', { className: 'why', textContent: 'You sign in on StoryGraph’s own page. Commonplace never sees your password, and only reads your lists.' }),
     story.snag ? h('p', { className: 'why snag', textContent: story.snag.text }) : '',
-    h('div', { className: 'acts' }, act('Sign in to StoryGraph', () => commonplace.connect()))];
+    h('div', { className: 'acts' }, act('Sign in to StoryGraph', () => commonplace.connect()), act('Use an export file', () => commonplace.file()))];
   const count = new Map();
   for (const n of pile) count.set(n.topics[0].branch, (count.get(n.topics[0].branch) || 0) + 1);
   const state_ = story.syncing ? 'Checking StoryGraph…' : !story.on ? 'Not connected to StoryGraph' : story.at ? `Synced ${ago(story.at)}${story.note ? `: ${story.note}` : ''}` : 'Not synced yet';
@@ -349,7 +349,7 @@ function pilePanel() {
     h('p', { className: 'why', textContent: state_ }),
     story.snag ? h('p', { className: 'why snag', textContent: story.snag.text }) : '',
     h('div', { className: 'acts' }, !story.on || story.snag?.kind === 'signedout' ? act('Sign in to StoryGraph', () => commonplace.connect())
-      : story.syncing ? act('Stop', () => commonplace.stop()) : act('Sync now', () => commonplace.sync())),
+      : story.syncing ? act('Stop', () => commonplace.stop()) : act('Sync now', () => commonplace.sync()), !story.on || story.snag ? act('Use an export file', () => commonplace.file()) : ''),
     count.size ? h('section', {}, ...[...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([b, n]) => {
       const read = map.branches.get('branch:' + b)?.homes.length || 0, detail = `${n} to read, ${read || 'none'} read`;
       if (!read) return tint(h('div', { className: 'item plain' }, h('strong', {}, h('i', { className: 'dot' }), b), h('span', { textContent: detail })), 'new:' + b);
@@ -360,6 +360,7 @@ function pilePanel() {
     waiting.length > lost.length ? h('p', { className: 'why', textContent: `${plural(waiting.length - lost.length, 'book')} still to be sorted.` }) : '',
     lost.length ? h('section', {}, h('p', { className: 'why', textContent: 'Not on the map, because Claude didn’t know them:' }),
       ...lost.map(w => h('button', { className: 'item', title: 'Open in StoryGraph', onclick: () => commonplace.visit(w.sg) }, h('strong', { className: 'book', textContent: w.title }), h('span', { textContent: w.author })))) : '',
+    story.on ? h('footer', {}, h('button', { textContent: 'Update from an export file', onclick: () => commonplace.file() })) : '',
     story.on ? h('footer', {}, h('button', { textContent: 'Disconnect StoryGraph', onclick: () => commonplace.disconnect() })) : ''];
 }
 $('pile-open').onclick = () => open('pile');
@@ -523,7 +524,7 @@ function renderStatus() {
   else if (story.sorting) status.replaceChildren(`Sorting ${plural(story.sorting, 'to-read book')}… `, action('Stop', () => commonplace.stop()));
   else if (story.syncing) status.replaceChildren('Checking StoryGraph… ', action('Stop', () => commonplace.stop()));
   else if (state.problem) status.replaceChildren(state.problem + ' ', waiting || unsorted ? action('Try again', () => commonplace.read()) : '');
-  else if (story.snag) status.replaceChildren(story.snag.text + ' ', story.snag.kind === 'signedout' ? action('Sign in', () => commonplace.connect()) : action('Try again', () => (story.on ? commonplace.sync() : commonplace.connect())));
+  else if (story.snag) status.replaceChildren(story.snag.text + ' ', story.snag.kind === 'signedout' ? action('Sign in', () => commonplace.connect()) : ['layout', 'unsure', 'file'].includes(story.snag.kind) ? action('Choose a file', () => commonplace.file()) : action('Try again', () => (story.on ? commonplace.sync() : commonplace.connect())));
   else if (unsorted) status.replaceChildren(`${plural(unsorted, 'to-read book')} to sort. `, action('Continue', () => commonplace.read()));
   else if (waiting) status.replaceChildren(`${plural(waiting, 'book')} waiting. `, action('Continue', () => commonplace.read()));
   else if (!books.length) status.replaceChildren('');
@@ -728,8 +729,9 @@ addEventListener('drop', async e => {
   e.preventDefault();
   document.body.classList.remove('drop');
   const file = e.dataTransfer.files[0];
-  const text = file ? (file.size < 1e6 ? await file.text() : '') : e.dataTransfer.getData('text/plain');
-  if (text.trim() && !text.includes('\0')) openAdd(text.trim());
+  const text = file ? (file.size < 30e6 ? await file.text().catch(() => '') : '') : e.dataTransfer.getData('text/plain');
+  if (/^\uFEFF?[^\n]*read status/i.test(text) && /title/i.test(text.split('\n')[0])) { await commonplace.file(text); open('pile'); }       // StoryGraph's export
+  else if (text.trim() && !text.includes('\0') && text.length < 1e6) openAdd(text.trim());
   else status.replaceChildren('That isn’t a text list I can read.');
 });
 

@@ -4,13 +4,14 @@
 // and `electron` reports "failed to install correctly".
 //
 // The downloaded zip itself is fine, so repair by re-extracting it with ditto,
-// which handles macOS bundle symlinks properly. build.js runs this every launch
-// so a bad `npm install` fixes itself instead of needing this done by hand.
+// which handles macOS bundle symlinks properly. The launcher runs this every
+// time, so a bad `npm install` fixes itself. Newer versions of Electron aren't
+// downloaded by `npm install` at all, so the first run here fetches it.
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const ELECTRON = path.join(__dirname, '..', 'node_modules', 'electron');
 const DIST = path.join(ELECTRON, 'dist');
@@ -43,9 +44,15 @@ function ensureElectron() {
 
   const ver = version();
   if (!ver) return;
-  const zip = cachedZip(ver);
+  let zip = cachedZip(ver);
   if (!zip) {
-    console.error(`ensure-electron: Electron ${ver} is incomplete and no cached zip was found; run npm install`);
+    console.log(`ensure-electron: downloading Electron ${ver}`);
+    spawnSync(process.execPath, [path.join(ELECTRON, 'install.js')], { stdio: 'inherit' });
+    if (fs.existsSync(FRAMEWORKS) && fs.existsSync(PATH_TXT)) return;
+    zip = cachedZip(ver);
+  }
+  if (!zip) {
+    console.error(`ensure-electron: Electron ${ver} couldn’t be downloaded; check your connection and try again`);
     return;
   }
 

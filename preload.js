@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('commonplace', {
   connect: () => ipcRenderer.invoke('connect'),
   disconnect: () => ipcRenderer.invoke('disconnect'),
   sync: () => ipcRenderer.invoke('sync'),
+  file: csv => ipcRenderer.invoke('file', csv),
   visit: id => ipcRenderer.invoke('visit', id),
   onUpdate: fn => ipcRenderer.on('update', (_e, state) => fn(state)),
 });

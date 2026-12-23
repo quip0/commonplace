@@ -235,3 +235,44 @@ test('next: picks from the pile are marked, explained, and cleared', () => {
   assert.deepEqual([lib.next[0].pick, lib.next[0].why], [true, 'now']);
   L.clearNext(lib); assert.equal(lib.next[0].pick, undefined); assert.equal(lib.next.length, 1);
 });
+
+test('sync: when the lists may have gaps, books are added but none removed', () => {
+  const lib = oneBook(); L.sync(lib, shelf([['s1', 'Emma'], ['s2', 'Zed']]));
+  const d = L.sync(lib, { ...shelf([['s3', 'New']]), sure: false });
+  assert.deepEqual([d.added, d.removed, lib.waiting.length], [1, 0, 3]);
+});
+
+const { readExport } = require('../src/export');
+const CSV = '\uFEFFTitle,Authors,Contributors,Read Status,Last Date Read,Dates Read,Read Count,Star Rating,Review\r\n'
+  + 'Dune,Frank Herbert,,read,2026/02/03,"2024/01/01-2024/01/09, 2026/01/20-2026/02/03",2,4.25,"<div>Said ""spice"", twice.<br><br>Good &amp; long</div>"\r\n'
+  + '"Emma, Annotated",Jane Austen,,to-read,,,0,,\r\nWalden,Henry Thoreau,,did-not-finish,,,0,,\r\n';
+
+test('export: quotes, line breaks, rereads and reviews come through', () => {
+  const s = readExport(CSV);
+  assert.deepEqual(s.toRead.map(b => b.title), ['Emma, Annotated']);
+  assert.deepEqual(s.read[0], { title: 'Dune', author: 'Frank Herbert', times: 2, reads: [{ date: '2024-01-09', rating: 4.25 }, { date: '2026-02-03', rating: 4.25 }], review: 'Said "spice", twice.\n\nGood & long' });
+  assert.throws(() => readExport('Name,Price\nx,1'), /isn’t a StoryGraph export/);
+  assert.throws(() => readExport('Title,Read Status\n"Dune,read'), /cut off/);
+  assert.throws(() => readExport('Title,Read Status\n'), /no books/);
+});
+
+test('export and site: taking turns makes no doubles and loses no reading', () => {
+  const lib = oneBook(), site = { toRead: [{ sg: 's9', title: 'Emma, Annotated', author: 'Jane Austen' }], read: [{ sg: 'd', title: 'Dune', author: 'Frank Herbert', times: 2, reads: [{ id: 'z', date: '2026-02-03', rating: 4.25 }], review: 'Said "spice", twice.\n\nGood & long' }] };
+  for (const s of [readExport(CSV), site, readExport(CSV), site, site]) {
+    L.sync(lib, s);
+    assert.deepEqual([lib.books.length, lib.waiting.length, lib.books[0].reads.map(r => r.date)], [1, 1, ['2024-01-09', '2026-02-03']]);
+  }
+  assert.equal(lib.waiting[0].sg, 's9');
+});
+
+test('sync: a guessed page cannot spoil dates or reviews already known', () => {
+  const book = (i, x = {}) => ({ sg: 'g' + i, title: 'Book ' + i, author: 'Ann Writer' + i, times: 1, reads: [{ id: '', date: `2025-01-0${i}`, rating: 4 }], review: 'Mine ' + i, ...x });
+  const five = f => [1, 2, 3, 4, 5].map(i => book(i, f?.(i)));
+  const lib = oneBook(); L.sync(lib, { toRead: null, read: five() });
+  const before = JSON.stringify(lib.books);
+  L.sync(lib, { toRead: null, read: five(() => ({ reads: [{ id: '', date: null, rating: null }], review: 'A blurb' })), guess: true });
+  assert.equal(JSON.stringify(lib.books), before);
+  // When it agrees with what is known, what is new in it is believed.
+  L.sync(lib, { toRead: null, read: five(i => (i === 5 ? { review: 'Changed my mind' } : {})), guess: true });
+  assert.deepEqual(lib.books.slice(-2).map(b => b.review), ['Mine 4', 'Changed my mind']);
+});

@@ -24,7 +24,7 @@ async function open() {
   s.setPermissionRequestHandler((_w, _p, done) => done(false));
   s.on('will-download', e => e.preventDefault());
   let kept = [];
-  try { kept = JSON.parse(safeStorage.decryptString(fs.readFileSync(vault()))); } catch { /* none, or no longer readable: sign in again */ }
+  try { const opened = await safeStorage.decryptStringAsync(fs.readFileSync(vault())); kept = JSON.parse(opened.result ?? opened); } catch { /* none, or no longer readable: sign in again */ }
   const now = Date.now() / 1000;
   for (const c of Array.isArray(kept) ? kept : []) {
     if (c.expirationDate && c.expirationDate < now) continue;
@@ -36,9 +36,9 @@ async function open() {
 
 // StoryGraph renews the sign-in as it is used, so this runs after every visit.
 async function keep() {
-  if (!ses || !safeStorage.isEncryptionAvailable()) return false;
+  if (!ses || !await safeStorage.isAsyncEncryptionAvailable()) return false;
   const cookies = await ses.cookies.get({ url: SITE });
-  fs.writeFileSync(vault() + '.tmp', safeStorage.encryptString(JSON.stringify(cookies)), { mode: 0o600 });
+  fs.writeFileSync(vault() + '.tmp', await safeStorage.encryptStringAsync(JSON.stringify(cookies)), { mode: 0o600 });
   fs.renameSync(vault() + '.tmp', vault());
   return true;
 }

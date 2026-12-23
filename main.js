@@ -1,12 +1,14 @@
-const { app, BrowserWindow, ipcMain, nativeTheme, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require('electron');
 const { execFile } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const addGlass = require('./src/glass');
 const L = require('./src/library');
 const { readBooks, findNext, placePile, answer } = require('./src/claude');
 const account = require('./src/account');
 const { readShelf } = require('./src/storygraph');
+const { readExport } = require('./src/export');
 
 app.setName('Commonplace');
 process.on('unhandledRejection', err => console.error('unhandled:', err?.stack || err));
@@ -76,6 +78,23 @@ function save() {
 }
 function backUp(name) {
   if (fs.existsSync(FILE())) fs.copyFileSync(FILE(), path.join(path.dirname(FILE()), name));
+}
+
+// One copy a day goes to iCloud Drive, if it's there, so that losing this Mac
+// isn't losing the library. The newest KEEP are kept.
+const CLOUD = path.join(os.homedir(), 'Library/Mobile Documents/com~apple~CloudDocs');
+const KEEP = 14;
+async function backUpAway() {
+  if (process.env.COMMONPLACE_DATA || !lib.books.length) return;
+  const { access, mkdir, copyFile, readdir, unlink } = fs.promises;
+  try { await access(CLOUD); } catch { return; }
+  try {
+    const dir = path.join(CLOUD, 'Commonplace backups');
+    await mkdir(dir, { recursive: true });
+    await copyFile(FILE(), path.join(dir, `library ${new Date().toLocaleDateString('sv')}.json`));
+    const old = (await readdir(dir)).filter(f => /^library \d{4}-\d\d-\d\d\.json$/.test(f)).sort().slice(0, -KEEP);
+    for (const f of old) await unlink(path.join(dir, f));
+  } catch (err) { console.error('iCloud backup:', err.message); }
 }
 
 const snapshot = () => ({
@@ -173,13 +192,9 @@ async function sync({ quiet = false } = {}) {
   try {
     const shelf = await readShelf({ signal: mine.signal });
     if (!mine.signal.aborted) {
-      // The library as it was before StoryGraph first touched it, and before the last time.
-      try { if (!lib.story.at) backUp('library.before-storygraph.json'); backUp('library.before-sync.json'); } catch (err) { throw Object.assign(new Error('Nothing was synced, because your library couldn’t be backed up first.'), { kind: 'disk', cause: err }); }
-      const d = L.sync(lib, shelf);
-      save();
-      const n = (k, one) => (k ? [`${k} ${one}`] : []);
-      note = [...n(d.finished, 'finished'), ...n(d.added, 'to read'), ...n(d.changed, 'updated'), ...n(d.removed, 'no longer to read')].join(', ') || 'nothing new';
-      if (shelf.trouble) snag = { kind: shelf.trouble.kind, text: `${shelf.toRead ? 'Your finished books' : 'Your to-read list'} couldn’t be synced. ${shelf.trouble.message}` };
+      const d = takeIn(shelf);
+      if (!shelf.sure) snag = { kind: 'unsure', text: 'StoryGraph’s pages look different, so books were added but none removed. An export file will bring everything up to date.' };
+      else if (shelf.trouble) snag = { kind: shelf.trouble.kind, text: `${!shelf.toRead ? 'Your to-read list' : !shelf.read ? 'Your finished books' : 'Your reviews'} couldn’t be synced. ${shelf.trouble.message}` };
       else if (d.held) snag = { kind: 'held', text: `StoryGraph’s to-read list came back ${d.held} books shorter, so nothing was removed. Sync again if that’s right.` };
     }
   } catch (err) {
@@ -193,6 +208,42 @@ async function sync({ quiet = false } = {}) {
     push();
   }
   sortAll();
+}
+
+// Merges the lists, from the site or from a file, and says what changed.
+function takeIn(shelf) {
+  // The library as it was before StoryGraph first touched it, and before the last time.
+  try { if (!lib.story?.at) backUp('library.before-storygraph.json'); backUp('library.before-sync.json'); } catch (err) { throw Object.assign(new Error('Nothing was changed, because your library couldn’t be backed up first.'), { kind: 'disk', cause: err }); }
+  const d = L.sync(lib, shelf);
+  save();
+  backUpAway();
+  const n = (k, one) => (k ? [`${k} ${one}`] : []);
+  note = [...n(d.finished, 'finished'), ...n(d.added, 'to read'), ...n(d.changed, 'updated'), ...n(d.removed, 'no longer to read')].join(', ') || 'nothing new';
+  return d;
+}
+
+// Takes StoryGraph's own export file: its text, or nothing to be asked for one.
+async function takeFile(csv) {
+  try {
+    if (typeof csv !== 'string') {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, { message: 'Choose the CSV file StoryGraph made for you, under Manage Account', properties: ['openFile'], filters: [{ name: 'CSV', extensions: ['csv'] }] });
+      if (canceled) return false;
+      if (fs.statSync(filePaths[0]).size > 30e6) throw new Error('That file is too big to be a StoryGraph export.');
+      csv = fs.readFileSync(filePaths[0], 'utf8');
+    }
+    const shelf = readExport(csv);
+    syncing?.abort();                                  // the file has the last word
+    const d = takeIn(shelf);
+    snag = d.held ? { kind: 'held', text: `That file has ${d.held} fewer books to read, so nothing was removed. Choose it again if that’s right.` } : null;
+    push();
+    sortAll();
+    return true;
+  } catch (err) {
+    console.error('export:', err.message);
+    snag = { kind: 'file', text: err.code ? 'That file couldn’t be opened.' : err.message };
+    push();
+    return false;
+  }
 }
 
 // Claude takes the finished books first, then the pile, a few batches side by side.
@@ -262,13 +313,14 @@ function syncIfDue() {
 function visit(id) {
   const n = lib.next.find(x => x.id === id) || lib.waiting?.find(x => x.sg === id);
   if (!n) return;
-  shell.openExternal(n.sg ? `${account.SITE}/books/${encodeURIComponent(n.sg)}` : `${account.SITE}/browse?search_term=${encodeURIComponent(`${n.title} ${n.author}`)}`)
+  shell.openExternal(n.sg && !n.sg.startsWith('file:') ? `${account.SITE}/books/${encodeURIComponent(n.sg)}` : `${account.SITE}/browse?search_term=${encodeURIComponent(`${n.title} ${n.author}`)}`)
     .catch(err => { problem = 'Your browser didn’t open.'; console.error('visit:', err.message); push(); });
 }
 
 ipcMain.handle('connect', connect);
 ipcMain.handle('disconnect', disconnect);
 ipcMain.handle('sync', () => { sync(); });
+ipcMain.handle('file', (_e, csv) => takeFile(csv));
 ipcMain.handle('visit', (_e, id) => visit(String(id)));
 
 ipcMain.handle('load', snapshot);
@@ -321,8 +373,8 @@ function createWindow() {
   win.on('closed', () => { win = null; });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.webContents.on('console-message', (_e, level, message, line, source) => {
-    if (level >= 2) console.error(`commonplace[page] ${source}:${line} ${message}`);
+  win.webContents.on('console-message', e => {
+    if (e.level === 'warning' || e.level === 'error') console.error(`commonplace[page] ${e.sourceId}:${e.lineNumber} ${e.message}`);
   });
   win.loadFile('index.html');
   if (SHOT) win.webContents.once('did-finish-load', shoot);
@@ -357,6 +409,7 @@ if (!SHOT && !app.requestSingleInstanceLock()) {
     loadLibrary();
     createWindow();
     if (L.pending(lib).length || L.unsorted(lib).length) sortAll();      // pick up where a quit left off
+    backUpAway();
     syncIfDue();
     setInterval(syncIfDue, 30 * 60e3);
     app.on('browser-window-focus', syncIfDue);

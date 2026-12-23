@@ -221,16 +221,24 @@ const sameRead = (a, b) => (a.date || null) === (b.date || null) && (a.rating ||
 
 // Brings the map in line with what StoryGraph holds:
 //   shelf: { toRead: [{ sg, title, author }], read: [{ sg, title, author, times, reads, review }] }
-// Either may be null when it couldn't be read, and is then left alone. Finished
+// Either may be null when it couldn't be read, and is then left alone. Unless
+// shelf.sure is set, the lists may have gaps, and nothing is removed. Books from
+// an export file have no sg; they are matched by title and author. Finished
 // books are never removed. Edits made here stay until StoryGraph changes.
 // Returns { added, finished, changed, removed, held }.
 function sync(lib, shelf, now = Date.now()) {
   lib.waiting ||= []; lib.next ||= []; lib.story ||= { at: 0, seen: {} }; lib.story.seen ||= {};
-  const { seen } = lib.story, done = { added: 0, finished: 0, changed: 0, removed: 0, held: 0 };
+  const { seen } = lib.story, sure = shelf.sure !== false;
+  // A stand-in id for a book known only from a file, until its real one turns up.
+  const fileId = b => 'file:' + bookKey(b);
+  const ids = new Map([...lib.next.filter(n => n.sg), ...lib.waiting].map(b => [bookKey(b), b.sg]));
+  for (const [sg, x] of Object.entries(seen)) if (x.key) ids.set(x.key, sg);
+  const done = { added: 0, finished: 0, changed: 0, removed: 0, held: 0 };
   const clean = list => {
-    const ids = new Set();
-    return list.map(b => ({ ...b, sg: text(b?.sg, 60), title: text(b?.title, 200), author: text(b?.author, 120) }))
-      .filter(b => b.sg && b.title && !ids.has(b.sg) && ids.add(b.sg));
+    const taken = new Set();
+    return list.map(b => ({ ...b, title: text(b?.title, 200), author: text(b?.author, 120) })).filter(b => b.title)
+      .map(b => ({ ...b, sg: text(b.sg, 60) || ids.get(bookKey(b)) || fileId(b) }))
+      .filter(b => !taken.has(b.sg) && taken.add(b.sg));
   };
   const byKey = () => new Map(lib.books.flatMap(b => [[bookKey(b), b], ...(b.status === 'mapped' ? [] : [[norm(b.raw), b]])]));
 
@@ -240,7 +248,20 @@ function sync(lib, shelf, now = Date.now()) {
 
   if (shelf.read) {
     let known = byKey();
-    for (const r of clean(shelf.read)) {
+    const list = clean(shelf.read);
+    // Dates and reviews guessed from an unfamiliar page are believed only if they
+    // agree with nearly all of those already known.
+    const squash = s => String(s || '').replace(/\s+/g, ' ').trim();
+    const agrees = (has, same) => { const old = list.filter(r => seen[r.sg] && has(seen[r.sg])); return old.length >= 3 && old.filter(r => same(r, seen[r.sg])).length >= old.length * 0.8; };
+    const datesOk = !shelf.guess || agrees(x => x.reads.some(y => y.date), (r, x) => tidyReads(r.reads, true).some(a => x.reads.some(b => sameRead(a, b))));
+    const wordsOk = !shelf.guess || agrees(x => x.review, (r, x) => squash(r.review) === squash(x.review));
+    for (const r of list) {
+      if (!datesOk) { r.reads = seen[r.sg]?.reads || []; r.times = seen[r.sg]?.times || 1; }
+      if (!wordsOk || (shelf.guess && squash(r.review) === squash(seen[r.sg]?.review))) r.review = null;
+      // One blank on an unfamiliar page isn't a reader taking something back.
+      if (shelf.guess && seen[r.sg]) { if (!r.review) r.review = null; if (!tidyReads(r.reads, true).every(x => x.date && x.rating)) r.reads = seen[r.sg].reads; }
+      const file = fileId(r);
+      if (r.sg !== file && seen[file] && !seen[r.sg]) { seen[r.sg] = seen[file]; delete seen[file]; }
       const reads = tidyReads(r.reads, true), times = Number(r.times) || 1, last = seen[r.sg];
       const review = typeof r.review === 'string' ? r.review.trim().slice(0, 8000) : last?.review || '';   // null: not known this time
       let book = last ? lib.books.find(b => b.id === last.book) : known.get(bookKey(r)) || known.get(norm(`${r.title}, ${r.author}`)) || sameDay(r, reads);
@@ -254,24 +275,32 @@ function sync(lib, shelf, now = Date.now()) {
         done.finished++;
       }
       const was = last || { reads: [], review: '' };
+      let all = last && JSON.stringify(was.reads) === JSON.stringify(reads) ? was.reads : reads;
       // Out with what StoryGraph said before, in with what it says now.
       if (last ? JSON.stringify(was.reads) !== JSON.stringify(reads) : reads.length) {
-        // Read again, StoryGraph shows only the new date. The earlier one is kept.
-        const again = times > (was.times || 1);
-        const mine = [...(book.reads || [])], as = new Map();       // a reading keeps the edition it was noted under
-        for (const old of was.reads) { if (again && !reads.some(x => x.id === old.id)) continue; const i = mine.findIndex(x => sameRead(x, old)); if (i >= 0) as.set(old.id, mine.splice(i, 1)[0].as); }
+        // Read again, StoryGraph shows only the new date. As many earlier ones are
+        // kept as it says there were readings.
+        let room = times - reads.length;
+        const again = room > 0;
+        const mine = [...(book.reads || [])], kept = [], as = new Map();       // a reading keeps the edition it was noted under
+        for (const old of [...was.reads].reverse()) {
+          const still = reads.some(x => (x.id && x.id === old.id) || sameRead(x, old));
+          if (!still && room > 0) { room--; kept.unshift(old); continue; }
+          const i = mine.findIndex(x => sameRead(x, old)); if (i >= 0) as.set(old.id, mine.splice(i, 1)[0].as);
+        }
         for (const x of reads) {
           const twin = mine.find(m => sameRead(m, x)) || mine.find(m => x.date && m.date === x.date) || (!again && mine.find(m => (!m.date || !x.date) && (!m.rating || !x.rating || m.rating === x.rating)));
           if (twin) { twin.date = x.date || twin.date; twin.rating = x.rating || twin.rating; } else mine.push({ date: x.date, rating: x.rating, ...(as.get(x.id) && { as: as.get(x.id) }) });
         }
         mine.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        all = [...kept, ...reads];
         if (JSON.stringify(mine) !== JSON.stringify(book.reads || [])) { book.reads = mine; if (last) done.changed++; }
       }
       if (review !== was.review) {
         // A book on two shelves there is one here, so an empty review never clears another's.
         if (review || book.review === was.review) { if (last) done.changed++; if (review) book.review = review; else delete book.review; }
       }
-      seen[r.sg] = { book: book.id, times, reads, review };
+      seen[r.sg] = { book: book.id, key: bookKey(r), times, reads: all, review };
       lib.waiting = lib.waiting.filter(w => w.sg !== r.sg);
       lib.next = lib.next.filter(n => n.sg !== r.sg);
     }
@@ -279,7 +308,9 @@ function sync(lib, shelf, now = Date.now()) {
 
   if (shelf.toRead) {
     const pile = clean(shelf.toRead), there = new Set(pile.map(b => b.sg));
-    const have = [...lib.next.filter(n => n.sg), ...lib.waiting], gone = have.filter(b => !there.has(b.sg));
+    const real = new Map(pile.map(b => [fileId(b), b.sg]));
+    for (const b of [...lib.next, ...lib.waiting]) if (b.sg?.startsWith('file:') && real.has(b.sg)) b.sg = real.get(b.sg);
+    const have = [...lib.next.filter(n => n.sg), ...lib.waiting], gone = sure ? have.filter(b => !there.has(b.sg)) : [];
     // Most of the pile vanishing at once is more likely a bad page than a change
     // of heart, so it has to look the same twice running before it is believed.
     if (gone.length > MANY && gone.length > have.length / 2 && lib.story.short !== pile.length) { done.held = gone.length; lib.story.short = pile.length; } else {
