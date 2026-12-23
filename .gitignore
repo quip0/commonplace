@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+# A reader's own data never belongs here.
+library*.json
+storygraph/
+*.csv

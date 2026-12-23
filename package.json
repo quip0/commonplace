@@ -1,0 +1,23 @@
+{
+  "name": "commonplace",
+  "version": "0.1.0",
+  "description": "A 3D map of the books you have read, joined by subject",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "prestart": "node scripts/ensure-electron.js && node scripts/ensure-signature.js",
+    "app": "node scripts/make-app.js",
+    "test": "node --test test/",
+    "postinstall": "node scripts/ensure-electron.js && node scripts/ensure-signature.js"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  },
+  "dependencies": {
+    "koffi": "^3.5.1"
+  }
+}

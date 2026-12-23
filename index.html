@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <title>Commonplace</title>
+  <link rel="stylesheet" href="src/style.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <canvas id="map" aria-label="Map of your books. Press / to search it."></canvas>
+  <header id="titlebar"></header>
+
+  <aside id="panel" class="glass" aria-live="polite" hidden></aside>
+
+  <nav id="key" aria-label="What the colours mean" hidden>
+    <button id="key-toggle" aria-controls="key-list"></button>
+    <div id="key-list"></div>
+  </nav>
+
+  <p id="status" role="status"></p>
+
+  <div id="dock" class="glass">
+    <div id="results" role="listbox" aria-label="Matches" hidden></div>
+    <div id="buttons">
+      <button id="find-open">Find</button>
+      <button id="ask-open">Ask</button>
+      <button id="next-open">Read next</button>
+      <button id="pile-open">To read</button>
+      <button id="time-open">Timeline</button>
+      <button id="add-open">Add</button>
+    </div>
+    <input id="find" type="text" placeholder="Find a book or subject" aria-label="Find a book or subject" autocomplete="off" hidden>
+    <div id="time" hidden>
+      <button id="play" aria-label="Pause"></button>
+      <div id="track"><i id="ticks"></i><i id="passed"></i><input id="when" type="range" min="0" step="1" aria-label="Date"></div>
+      <output id="date"></output>
+    </div>
+    <form id="ask" class="ask" hidden>
+      <input id="question" type="text" maxlength="1000" placeholder="Ask your library anything" aria-label="Question for your library" autocomplete="off">
+      <button type="submit">Ask</button>
+    </form>
+    <form id="next" class="ask" hidden>
+      <input id="curious" type="text" maxlength="500" placeholder="Curious about anything? Or leave it empty" aria-label="What you are curious about, if anything" autocomplete="off">
+      <button type="submit">Look</button>
+    </form>
+    <form id="add" class="ask" hidden>
+      <textarea id="lines" rows="1" placeholder="Title and author, one book per line" aria-label="Books to add, one per line"></textarea>
+      <button type="submit">Add</button>
+    </form>
+  </div>
+
+  <div id="rim" aria-hidden="true"></div>
+</body>
+</html>
